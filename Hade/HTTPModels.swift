@@ -232,6 +232,70 @@ struct ResponseResult: Identifiable {
     }
 }
 
+extension ResponseResult {
+    /// Header değerini büyük/küçük harf duyarsız ada göre döndürür.
+    func headerValue(_ name: String) -> String? {
+        headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
+    }
+
+    /// Content-Type header'ına, o yetmezse gövdenin kendisine bakarak gösterim dilini tahmin eder.
+    var detectedLanguage: SyntaxLanguage {
+        let contentType = headerValue("Content-Type")?.lowercased() ?? ""
+        if contentType.contains("json") { return .json }
+        // "application/xhtml+xml" HTML sayılsın diye html, xml'den önce bakılır.
+        if contentType.contains("html") { return .html }
+        if contentType.contains("xml") { return .xml }
+
+        if isJSON { return .json }
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))
+        let head = String(decoding: body.prefix(1024), as: UTF8.self)
+            .trimmingCharacters(in: trimSet)
+            .lowercased()
+        if head.hasPrefix("<") {
+            return head.contains("<!doctype html") || head.contains("<html") ? .html : .xml
+        }
+        return .plain
+    }
+
+    /// Gövdeyi seçilen dile göre (istenirse biçimlendirerek) metne çevirir.
+    func formattedBody(as language: SyntaxLanguage, prettyPrint: Bool) -> String {
+        guard prettyPrint else { return bodyString }
+        switch language {
+        case .json: return prettyBody
+        case .xml: return prettyXML ?? bodyString
+        case .html, .plain: return bodyString
+        }
+    }
+
+    /// XML gövdeyi girintili hale getirir; ayrıştırılamazsa `nil`.
+    var prettyXML: String? {
+        // Dış varlıklar (XXE) hiçbir zaman yüklenmez.
+        guard let document = try? XMLDocument(data: body, options: [.nodeLoadExternalEntitiesNever]) else {
+            return nil
+        }
+        var output = document.xmlString(options: [.nodePrettyPrint])
+        // XMLDocument bildirimi kendi bildiği gibi yazar (ör. standalone="yes" ekler);
+        // onu at, sunucunun gönderdiği bildirimi (varsa) aynen koru.
+        if let generated = output.range(of: #"^\s*<\?xml[^>]*\?>\s*"#, options: .regularExpression) {
+            output.removeSubrange(generated)
+        }
+        if let declaration = xmlDeclaration {
+            output = declaration + "\n" + output
+        }
+        return output
+    }
+
+    /// Gövdenin başındaki `<?xml …?>` bildirimi (varsa).
+    private var xmlDeclaration: String? {
+        let head = String(decoding: body.prefix(512), as: UTF8.self)
+        guard let range = head.range(of: #"<\?xml[^>]*\?>"#, options: .regularExpression),
+              head[..<range.lowerBound].allSatisfy({ $0.isWhitespace || $0 == "\u{FEFF}" }) else {
+            return nil
+        }
+        return String(head[range])
+    }
+}
+
 /// İnsan tarafından okunabilir boyut biçimlendirme yardımcıları.
 enum Format {
     static func size(_ bytes: Int) -> String {

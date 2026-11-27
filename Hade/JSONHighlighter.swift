@@ -59,8 +59,8 @@ enum JSONHighlighter {
         return result
     }
 
-    /// Bir NSTextStorage'a renklendirmeyi uygular (düzenlenebilir editör için).
-    static func apply(to storage: NSTextStorage, font: NSFont) {
+    /// Bir metin deposuna (NSTextStorage ya da NSMutableAttributedString) renklendirmeyi uygular.
+    static func apply(to storage: NSMutableAttributedString, font: NSFont) {
         let full = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.setAttributes([.font: font, .foregroundColor: NSColor.labelColor], range: full)
